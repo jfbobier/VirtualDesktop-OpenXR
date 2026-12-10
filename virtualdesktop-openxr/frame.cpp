@@ -497,11 +497,8 @@ namespace virtualdesktop_openxr {
                 }
             }
 
-            // Desktop capture stays external; the runtime owns the final quad.
-            // Preserve application layer priority when the compositor is full.
-            if (layersAllocator.size() < ovrMaxLayerCount) {
-                appendZenOverlayLayer(layersAllocator);
-            }
+            // AirFrameXR: upstream's ZenOverlay desktop quad is not used (AirFrameXR docs/UPSTREAM.md): its layer is not appended, so its helper
+            // is never created and nothing of it runs per frame.
 
             // Mark all swapchain images as clean (aka already pre-processed).
             for (auto resolvedSwapchain : m_precompositor.resolvedSwapchainImages) {

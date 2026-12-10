@@ -287,7 +287,7 @@ namespace virtualdesktop_openxr {
             ovr_DestroyTextureSwapChain(m_ovrSession, m_headlessSwapchain);
             m_headlessSwapchain = nullptr;
         }
-        cleanupZenOverlay();
+        // AirFrameXR: no ZenOverlay to clean up (frame.cpp never creates it)
 
         // We do not destroy actionsets and actions, since they are tied to the instance.
 
