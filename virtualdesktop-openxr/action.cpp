@@ -1169,8 +1169,9 @@ namespace virtualdesktop_openxr {
             }
 
             if (isPhysicalControllerConnected || isEmulatedControllerConnected) {
-                m_cachedControllerType[side] =
-                    !(controllerTypes & ovrControllerType_Index) ? "touch_controller" : "knuckles";
+                m_cachedControllerType[side] = ovr_GetInt(m_ovrSession, "HmdModel", 0) == HmdModel_SteamFrame
+                                                   ? "frame_controller"
+                                                   : "touch_controller";
                 m_isControllerActive[side] = true;
 
                 TraceLoggingWrite(
@@ -1394,7 +1395,13 @@ namespace virtualdesktop_openxr {
                         localizedName += " ";
                     }
                     if (trackerIndex < 0) {
-                        localizedName += getTouchControllerLocalizedSourceName(path);
+                        const bool isFrameControllerProfile =
+                            m_cachedControllerType[side] == "frame_controller" &&
+                            m_currentInteractionProfile[side] ==
+                                stringToPath("/interaction_profiles/valve/frame_controller_valve",
+                                             false /* validate */);
+                        localizedName += isFrameControllerProfile ? getFrameControllerLocalizedSourceName(path)
+                                                                  : getTouchControllerLocalizedSourceName(path);
                     } else {
                         localizedName += getViveTrackerLocalizedSourceName(path);
                     }
@@ -1648,10 +1655,13 @@ namespace virtualdesktop_openxr {
         }
 
         if (!m_cachedControllerType[side].empty()) {
-            // The physical controller type is always Oculus Touch.
-            // TODO: Add support for Index controller.
-            preferredInteractionProfile = "/interaction_profiles/oculus/touch_controller";
-            m_localizedControllerType[side] = "Touch Controller";
+            if (m_cachedControllerType[side] == "frame_controller") {
+                preferredInteractionProfile = "/interaction_profiles/valve/frame_controller_valve";
+                m_localizedControllerType[side] = "Frame Controller";
+            } else {
+                preferredInteractionProfile = "/interaction_profiles/oculus/touch_controller";
+                m_localizedControllerType[side] = "Touch Controller";
+            }
 
 #if 1
             // Calibration procedure.
@@ -1709,10 +1719,18 @@ namespace virtualdesktop_openxr {
                 actualInteractionProfile = preferredInteractionProfile;
             }
             if (bindings == m_suggestedBindings.cend()) {
+                // The preferred profile is not bound (eg: Frame Controller with an app that does not support it).
+                // All fallback profiles are remapped onto the Touch Controller input state.
+                preferredInteractionProfile = "/interaction_profiles/oculus/touch_controller";
+                m_localizedControllerType[side] = "Touch Controller";
+
                 // In order of preference.
                 if (m_suggestedBindings.find("/interaction_profiles/oculus/touch_controller") !=
                     m_suggestedBindings.cend()) {
                     actualInteractionProfile = "/interaction_profiles/oculus/touch_controller";
+                } else if (m_suggestedBindings.find("/interaction_profiles/valve/frame_controller_valve") !=
+                           m_suggestedBindings.cend()) {
+                    actualInteractionProfile = "/interaction_profiles/valve/frame_controller_valve";
                 } else if (m_suggestedBindings.find("/interaction_profiles/microsoft/motion_controller") !=
                            m_suggestedBindings.cend()) {
                     actualInteractionProfile = "/interaction_profiles/microsoft/motion_controller";
@@ -1732,10 +1750,14 @@ namespace virtualdesktop_openxr {
             }
 
             // Map all possible actions sources for this controller.
-            if (bindings != m_suggestedBindings.cend()) {
-                const auto& mapping = m_controllerMappingTable
-                                          .find(std::make_pair(actualInteractionProfile, preferredInteractionProfile))
-                                          ->second;
+            const auto mappingIt =
+                m_controllerMappingTable.find(std::make_pair(actualInteractionProfile, preferredInteractionProfile));
+            if (bindings != m_suggestedBindings.cend() && mappingIt == m_controllerMappingTable.cend()) {
+                ErrorLog("No mapping from %s to %s\n",
+                         actualInteractionProfile.c_str(),
+                         preferredInteractionProfile.c_str());
+            } else if (bindings != m_suggestedBindings.cend()) {
+                const auto& mapping = mappingIt->second;
                 for (const auto& binding : bindings->second) {
                     if (!m_actions.count(binding.action)) {
                         continue;

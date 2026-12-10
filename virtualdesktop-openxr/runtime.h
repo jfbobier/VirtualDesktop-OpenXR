@@ -25,6 +25,7 @@
 #include "framework/dispatch.gen.h"
 
 #include "accessibility.h"
+#include "zenoverlay.h"
 #include "utils.h"
 
 #include "BodyState.h"
@@ -411,6 +412,19 @@ namespace virtualdesktop_openxr {
             Aim,
             Palm,
 
+            // Frame controller.
+            View,
+            DPadUp,
+            DPadUpTouch,
+            DPadDown,
+            DPadDownTouch,
+            DPadLeft,
+            DPadLeftTouch,
+            DPadRight,
+            DPadRightTouch,
+            Bumper,
+            BumperTouch,
+
             Count
         };
 
@@ -471,6 +485,7 @@ namespace virtualdesktop_openxr {
         struct HandTracker {
             int side;
             bool useOpticalTracking{true};
+            bool useControllerFingerSensing{true};
             bool useHandJointsSimulation{false};
         };
 
@@ -522,12 +537,17 @@ namespace virtualdesktop_openxr {
         bool mapPathToTouchControllerInputState(const Action& xrAction,
                                                 const std::string& path,
                                                 ActionSource& source) const;
+        bool mapPathToFrameControllerInputState(const Action& xrAction,
+                                                const std::string& path,
+                                                ActionSource& source) const;
         std::string getTouchControllerLocalizedSourceName(const std::string& path) const;
+        std::string getFrameControllerLocalizedSourceName(const std::string& path) const;
         std::string getViveTrackerLocalizedSourceName(const std::string& path) const;
         std::optional<std::string> remapSimpleControllerToTouchController(const std::string& path) const;
         std::optional<std::string> remapMicrosoftMotionControllerToTouchController(const std::string& path) const;
         std::optional<std::string> remapViveControllerToTouchController(const std::string& path) const;
         std::optional<std::string> remapIndexControllerToTouchController(const std::string& path) const;
+        std::optional<std::string> remapFrameControllerToTouchController(const std::string& path) const;
 
         // space.cpp
         XrResult xrLocateSpacesCommon(XrSession session,
@@ -576,6 +596,10 @@ namespace virtualdesktop_openxr {
         void ensurePreprocessResources();
         void asyncSubmissionThread();
         void waitForAsyncSubmissionIdle(bool doRunningStart = false);
+
+        // zenoverlay.cpp (external desktop overlay)
+        bool appendZenOverlayLayer(std::vector<ovrLayer_Union>& layers);
+        void cleanupZenOverlay();
 
         // d3d11_native.cpp
         XrResult initializeD3D11(const XrGraphicsBindingD3D11KHR& d3dBindings);
@@ -714,6 +738,13 @@ namespace virtualdesktop_openxr {
         ComPtr<ID3D11ComputeShader> m_upscaleShader;
         ComPtr<ID3D11Buffer> m_upscalerConstants;
         ComPtr<IDXGISwapChain1> m_dxgiSwapchain;
+
+        // ZenOverlay resources. These are owned by the runtime
+        // session and remain unused unless the external capture producer is
+        // actively publishing its named D3D11 texture.
+        friend class ZenOverlayHelperImpl;
+        std::unique_ptr<ZenOverlayHelper> m_zenOverlay;
+
         bool m_sessionCreated{false};
         XrSessionState m_sessionState{XR_SESSION_STATE_UNKNOWN};
         std::deque<std::pair<XrSessionState, double>> m_sessionEventQueue;
