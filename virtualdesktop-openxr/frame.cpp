@@ -537,6 +537,9 @@ namespace virtualdesktop_openxr {
             if (!m_isHeadless && !m_useOculusRuntime) {
                 ovr_SetFloat(m_ovrSession, "AppGpuTime", m_lastGpuFrameTimeUs / 1e6f);
             }
+            // AirFrameXR: the same measure to OVRShim whatever the backend (the standalone runtime takes the branch above only with Virtual
+            // Desktop running): the streamer's VR guard tells a GPU-bound game from one that is not.
+            airframexr::Trace(airframexr::TraceGameGpuTime, m_frameBegun - 1, now, m_lastGpuFrameTimeUs / 1e3);
 
             // Submit the layers to OVR.
             const long long ovrFrameId = m_frameBegun - 1;

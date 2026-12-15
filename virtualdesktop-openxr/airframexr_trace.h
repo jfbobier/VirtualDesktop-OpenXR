@@ -17,6 +17,8 @@ namespace airframexr {
                                   // (0: the app resubmitted its last picture), b = swapchain slices in the frame
         TraceFrameCopies = 9,     // a = slices copied or resolved into a second OVR swapchain (texture array slice > 0, MSAA),
                                   // b = slices on that path not copied because nothing was released
+        TraceGameGpuTime = 10,    // a = the app's GPU time for its last measured frame, ms (the timer queries between xrBeginFrame and
+                                  // xrEndFrame on the app's device, lagged by the timer ring; 0 = none measured yet)
     };
     typedef void(__cdecl* TraceFn)(int kind, long long frameId, double now, double a, double b);
 
