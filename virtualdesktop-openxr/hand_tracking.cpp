@@ -189,14 +189,18 @@ namespace virtualdesktop_openxr {
 
         // By default, we always want optical hand tracking (or Frame Controller finger tracking) and we want data
         // simulated from the motion controller iff Index Controller emulation is enabled.
-        // However, the OculusXR plugin does not use the data correctly, so we also exclude it.
+        // However, the OculusXR plugin does not use the data correctly: when it sees an active hand while the
+        // controller is held, it switches to hand input and moves the controller poses to the hand. So we exclude both
+        // controller-simulated joints and controller finger sensing for it, unless it explicitly asks for the
+        // controller data source below.
         xrHandTracker.useOpticalTracking = true;
-        const bool hasFingerSensing = ovr_GetInt(m_ovrSession, "HmdModel", 0) == HmdModel_SteamFrame;
-        xrHandTracker.useControllerFingerSensing = hasFingerSensing;
+        const bool hasFingerSensing = m_hasControllerFingerSensing;
+        xrHandTracker.useControllerFingerSensing = hasFingerSensing && !m_isOculusXrPlugin;
         xrHandTracker.useHandJointsSimulation = m_emulateIndexControllers && !m_isOculusXrPlugin;
 
         if (has_XR_EXT_hand_tracking_data_source && dataSource) {
-            xrHandTracker.useOpticalTracking = xrHandTracker.useHandJointsSimulation = false;
+            xrHandTracker.useOpticalTracking = xrHandTracker.useControllerFingerSensing =
+                xrHandTracker.useHandJointsSimulation = false;
             for (uint32_t i = 0; i < dataSource->requestedDataSourceCount; i++) {
                 switch (dataSource->requestedDataSources[i]) {
                 case XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT:
@@ -330,10 +334,17 @@ namespace virtualdesktop_openxr {
             }
 
             // Check the hand state.
+            // With controller finger sensing (Steam Frame), the joints from the headset come from the controllers, so
+            // they must only be given to trackers that accept the controller data source.
             bool needHeightAdjustment = ovr_GetTrackingOriginType(m_ovrSession) == ovrTrackingOrigin_FloorLevel;
-            if (m_bodyState && (xrHandTracker.useOpticalTracking || xrHandTracker.useControllerFingerSensing) &&
-                ((xrHandTracker.side == xr::Side::Left && m_cachedBodyState.LeftHandActive) ||
-                 (xrHandTracker.side == xr::Side::Right && m_cachedBodyState.RightHandActive))) {
+            const bool wantsHeadsetJoints = m_hasControllerFingerSensing ? xrHandTracker.useControllerFingerSensing : xrHandTracker.useOpticalTracking;
+            const bool isHeadsetHandActive =
+                m_bodyState && ((xrHandTracker.side == xr::Side::Left && m_cachedBodyState.LeftHandActive) ||
+                                (xrHandTracker.side == xr::Side::Right && m_cachedBodyState.RightHandActive));
+            // Without controller finger sensing, an active hand from the headset is optically tracked, which means the
+            // hand is not holding the controller: do not simulate joints from the controller in that case.
+            const bool isOpticalHandActive = isHeadsetHandActive && !m_hasControllerFingerSensing;
+            if (wantsHeadsetJoints && isHeadsetHandActive) {
                 joints = xrHandTracker.side == xr::Side::Left ? m_cachedBodyState.LeftHandJointStates
                                                               : m_cachedBodyState.RightHandJointStates;
 
@@ -355,10 +366,10 @@ namespace virtualdesktop_openxr {
 
                 if (has_XR_EXT_hand_tracking_data_source && dataSourceState) {
                     dataSourceState->isActive = XR_TRUE;
-                    dataSourceState->dataSource = XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT;
+                    dataSourceState->dataSource = m_hasControllerFingerSensing ? XR_HAND_TRACKING_DATA_SOURCE_CONTROLLER_EXT : XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT;
                 }
 
-            } else if (xrHandTracker.useHandJointsSimulation) {
+            } else if (xrHandTracker.useHandJointsSimulation && !isOpticalHandActive) {
                 XrPosef basePose = Pose::Identity();
                 const auto flags2 = getControllerPose(xrHandTracker.side, locateInfo->time, basePose, nullptr);
 
@@ -495,6 +506,12 @@ namespace virtualdesktop_openxr {
                 aimState->pinchStrengthRing = aim.PinchStrengthRing;
                 aimState->pinchStrengthLittle = aim.PinchStrengthLittle;
 
+                // A hand holding a controller is neither aiming nor pinching.
+                if (m_hasControllerFingerSensing) {
+                    aimState->status = 0;
+                    aimState->pinchStrengthIndex = aimState->pinchStrengthMiddle = aimState->pinchStrengthRing = aimState->pinchStrengthLittle = 0.f;
+                }
+
                 TraceLoggingWrite(g_traceProvider,
                                   "xrLocateHandJointsEXT",
                                   TLArg(xrHandTracker.side == xr::Side::Left ? "Left" : "Right", "Side"),
@@ -514,8 +531,10 @@ namespace virtualdesktop_openxr {
     void OpenXrRuntime::processHandGestures(uint32_t side) {
         std::shared_lock lock(m_bodyStateMutex);
 
-        if (m_bodyState &&
-            ((side == xr::Side::Left && m_cachedBodyState.LeftHandActive) || m_cachedBodyState.RightHandActive)) {
+        // With controller finger sensing, the hand is holding a real controller: no gestures or pinch aim.
+        if (m_bodyState && !m_hasControllerFingerSensing &&
+            ((side == xr::Side::Left && m_cachedBodyState.LeftHandActive) ||
+             (side == xr::Side::Right && m_cachedBodyState.RightHandActive))) {
             const BodyTracking::FingerJointState* joints =
                 side == xr::Side::Left ? m_cachedBodyState.LeftHandJointStates : m_cachedBodyState.RightHandJointStates;
             const bool otherJointsValid =
@@ -597,8 +616,10 @@ namespace virtualdesktop_openxr {
     bool OpenXrRuntime::getPinchPose(int side, const XrPosef& controllerPose, XrPosef& pose) const {
         std::shared_lock lock(m_bodyStateMutex);
 
-        if (m_bodyState &&
-            ((side == xr::Side::Left && m_cachedBodyState.LeftHandActive) || m_cachedBodyState.RightHandActive)) {
+        // With controller finger sensing, the hand is holding a real controller: no gestures or pinch aim.
+        if (m_bodyState && !m_hasControllerFingerSensing &&
+            ((side == xr::Side::Left && m_cachedBodyState.LeftHandActive) ||
+             (side == xr::Side::Right && m_cachedBodyState.RightHandActive))) {
             const BodyTracking::HandTrackingAimState& aimState =
                 side == xr::Side::Left ? m_cachedBodyState.LeftAimState : m_cachedBodyState.RightAimState;
             const bool isAimValid = aimState.AimStatus & XR_HAND_TRACKING_AIM_VALID_BIT_FB;
